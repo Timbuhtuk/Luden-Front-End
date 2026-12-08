@@ -18,3 +18,5 @@ export const COUNTRIES: Country[] = [
     { nameKey: 'romania', currency: 'RON', symbol: 'lei', rate: 0.11 },
 ];
 
+
+export const CURRENCIES = COUNTRIES.filter((country, index) => COUNTRIES.findIndex(item => item.currency === country.currency) === index);

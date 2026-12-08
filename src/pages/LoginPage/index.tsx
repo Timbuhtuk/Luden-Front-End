@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { MdVisibility, MdVisibilityOff, MdLanguage, MdWbSunny, MdNightlight } from 'react-icons/md';
 import styles from './styles.module.css';
 import loginPattern from '../../assets/login-pattern.jpg';
@@ -8,13 +8,17 @@ import { useLoginMutation, useRegisterMutation } from '@features/auth';
 import { GoogleLogin, type CredentialResponse } from '@react-oauth/google';
 import { useTranslation } from '@shared/lib';
 import { useTheme } from '@app/providers';
+import { useAppDispatch } from '@shared/store/hooks';
+import { rtkApi } from '@shared/api/rtkApi';
 
 export const LoginPage = () => {
     const navigate = useNavigate();
+    const dispatch = useAppDispatch();
     const { t, setLanguage, language } = useTranslation();
     const { isDarkMode, toggleDarkMode } = useTheme();
-    const [login] = useLoginMutation();
-    const [register] = useRegisterMutation();
+    const [login, { isLoading: isLoggingIn }] = useLoginMutation();
+    const [loginStoreAccount, { isLoading: isLoggingInWithPassword }] = rtkApi.useLoginStoreAccountMutation();
+    const [register, { isLoading: isRegistering }] = useRegisterMutation();
 
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
@@ -37,9 +41,11 @@ export const LoginPage = () => {
             handleFailedLogin(new Error('Token is empty'));
             return;
         }
-        
+
         try {
             localStorage.setItem('authToken', token);
+            sessionStorage.removeItem('authToken');
+            dispatch(rtkApi.util.resetApiState());
             setMessage(t('login.loginSuccess'));
             // Используем requestAnimationFrame для гарантии обновления UI перед редиректом
             requestAnimationFrame(() => {
@@ -52,12 +58,13 @@ export const LoginPage = () => {
     };
 
     const handleFailedLogin = (error: any) => {
-        const errorMessage = error.response?.data?.message || error.message || t('login.loginError').split('{error}')[0];
+        const errorMessage = error.data?.message || error.response?.data?.message || error.message || t('login.loginError').split('{error}')[0];
         setMessage(t('login.loginError').replace('{error}', errorMessage));
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (isLoggingIn || isRegistering || isLoggingInWithPassword) return;
         setMessage(t('login.loggingIn'));
 
         if (!email || !password) {
@@ -66,12 +73,8 @@ export const LoginPage = () => {
         }
 
         try {
-            const result = await login({ email, password }).unwrap();
-            if (result?.token) {
-                handleSuccessfulLogin(result.token);
-            } else {
-                handleFailedLogin(new Error('Server did not return a token.'));
-            }
+            const result = await loginStoreAccount({ email, password }).unwrap();
+            handleSuccessfulLogin(result.session.token);
         } catch (error: any) {
             handleFailedLogin(error);
         }
@@ -89,10 +92,10 @@ export const LoginPage = () => {
 
         try {
             const loginResult = await login({ googleJwtToken: googleToken }).unwrap();
-            
+
             // Обрабатываем разные варианты структуры ответа
             const token = loginResult?.token || (loginResult as any)?.data?.token;
-            
+
             if (token) {
                 handleSuccessfulLogin(token);
                 return;
@@ -106,14 +109,14 @@ export const LoginPage = () => {
                 setMessage(t('login.accountNotFound'));
                 try {
                     const registerResult = await register({ googleJwtToken: googleToken }).unwrap();
-                    
+
                     // Проверяем, вернул ли регистрация токен
                     const registerToken = registerResult?.token || (registerResult as any)?.data?.token;
                     if (registerToken) {
                         handleSuccessfulLogin(registerToken);
                         return;
                     }
-                    
+
                     // Если регистрация не вернула токен, пытаемся залогиниться
                     setMessage(t('login.accountCreated'));
                     const postRegisterLoginResult = await login({ googleJwtToken: googleToken }).unwrap();
@@ -134,26 +137,17 @@ export const LoginPage = () => {
 
     const clearInput = (inputId: string) => {
         if (inputId === 'email') setEmail('');
-        else if (inputId === 'password') setPassword('');
+
     };
 
     return (
         <div className={`${styles.pageContainer} ${isDarkMode ? styles.dark : ''}`}>
             <div className={styles.leftPanel}>
-                <img src={loginPattern} alt={t('login.patternAlt')} className={styles.patternImage} />
+                <img src={loginPattern} alt="" className={styles.patternImage} />
             </div>
 
             <div className={styles.rightPanel}>
-                {/* === 3 КНОПКИ УГОРУ === */}
                 <div className={styles.topControls}>
-                    <button
-                        onClick={() => setShowPassword(!showPassword)}
-                        className={styles.controlButton}
-                        aria-label={showPassword ? t('aria.hidePassword') : t('aria.showPassword')}
-                    >
-                        {showPassword ? <MdVisibilityOff /> : <MdVisibility />}
-                    </button>
-
                     <button
                         onClick={() => setLanguage(language === 'en' ? 'uk' : 'en')}
                         className={styles.controlButton}
@@ -174,7 +168,11 @@ export const LoginPage = () => {
                 <div className={styles.formContainer}>
                     <div className={styles.header}>
                         <h2>{t('login.welcomeBack')}</h2>
-                        <img src={ludenLogo} alt="Luden Logo" className={styles.logo} />
+                        <img
+                            src={ludenLogo}
+                            alt="Luden Logo"
+                            className={styles.logo}
+                        />
                     </div>
                     <p className={styles.subtitle}>{t('login.subtitle')}</p>
 
@@ -184,14 +182,13 @@ export const LoginPage = () => {
                             <input
                                 type="email"
                                 id="email"
+                                required autoComplete="email"
                                 placeholder={t('login.email')}
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
                             />
                             {email && (
-                                <span className={styles.clearIcon} onClick={() => clearInput('email')} aria-label={t('aria.clearEmail')}>
-                                    ×
-                                </span>
+                                <button type="button" className={styles.clearIcon} onClick={() => clearInput('email')} aria-label={t('aria.clearEmail')}>×</button>
                             )}
                         </div>
 
@@ -200,27 +197,26 @@ export const LoginPage = () => {
                             <input
                                 type={showPassword ? 'text' : 'password'}
                                 id="password"
+                                required autoComplete="current-password"
                                 placeholder={t('login.password')}
                                 value={password}
                                 onChange={(e) => setPassword(e.target.value)}
                             />
-                            {password && (
-                                <span className={styles.clearIcon} onClick={() => clearInput('password')} aria-label={t('aria.clearPassword')}>
-                                    ×
-                                </span>
-                            )}
+                            <button type="button" className={styles.passwordToggle} onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? t('aria.hidePassword') : t('aria.showPassword')} aria-pressed={showPassword} aria-controls="password">
+                                {showPassword ? <MdVisibilityOff /> : <MdVisibility />}
+                            </button>
                         </div>
 
                         <a href="#" className={styles.forgotLink} onClick={handleForgotPassword}>
                             {t('login.forgotPassword')}
                         </a>
 
-                        <button type="submit" className={styles.loginButton}>
+                        <button type="submit" className={styles.loginButton} disabled={isLoggingIn || isRegistering || isLoggingInWithPassword}>
                             {t('login.loginButton')}
                         </button>
                     </form>
 
-                    {message && <p className={styles.message}>{message}</p>}
+                    {message && <p className={styles.message} role="status" aria-live="polite">{message}</p>}
 
                     <div className={styles.divider}>
                         <span>{t('login.orDivider')}</span>
@@ -235,15 +231,17 @@ export const LoginPage = () => {
                             size="large"
                             text="continue_with"
                             shape="rectangular"
-                            width="300px"
                         />
                     </div>
 
                     <p className={styles.signupText}>
                         {t('login.noAccount')} <a href="#" onClick={handleSignUpClick}>{t('registration.signUpButton')}</a>
                     </p>
+                    <p className={styles.signupText}><Link to="/store">{language === 'uk' ? 'Переглянути каталог' : 'Browse catalog'}</Link></p>
                 </div>
             </div>
+
+
         </div>
     );
 };

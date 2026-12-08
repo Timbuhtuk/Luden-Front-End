@@ -36,6 +36,10 @@ export interface UserRegisterDTO {
 }
 
 export interface ProductDto {
+  storeGameId?: string;
+  genres?: string[];
+  currency?: string;
+  currencyDigits?: number;
   id: number;
   name: string | null;
   description: string | null;

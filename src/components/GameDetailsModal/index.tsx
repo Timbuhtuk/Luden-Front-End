@@ -1,3 +1,8 @@
+import { getGameArtwork } from '@shared/lib/product-artwork';
+import { formatGameAmount, getGamePrice } from '@shared/lib/game-price';
+import { useDialog } from '@shared/lib/use-dialog';
+import { useState } from 'react';
+import { getGamePlaceholder } from '@shared/lib/image-placeholder';
 import { MdClose, MdShoppingCart, MdStar, MdStarBorder } from 'react-icons/md';
 import styles from './styles.module.css';
 import type { Game } from '@shared/types';
@@ -8,7 +13,8 @@ interface GameDetailsModalProps {
     onClose: () => void;
     game: Game;
     onToggleFavorite?: (gameId: number) => void;
-    onAddToCart?: (game: Game) => void;
+    onAddToCart?: (game: Game) => Promise<boolean>;
+    cartError?: string;
     isDarkMode?: boolean;
     isAdmin?: boolean;
     currencySymbol?: string;
@@ -21,32 +27,22 @@ export const GameDetailsModal = ({
     game,
     onToggleFavorite,
     onAddToCart,
+    cartError,
     isDarkMode,
     isAdmin,
     currencySymbol = '€',
     exchangeRate = 1
 }: GameDetailsModalProps) => {
-    const { t } = useTranslation();
+    const { t, language } = useTranslation();
+    const [addedToCart, setAddedToCart] = useState(false);
+    const dialogRef = useDialog(isOpen, onClose);
+    const [imageError, setImageError] = useState(false);
 
     if (!isOpen) return null;
 
     const discountPercent = game.discountPercent;
-    // Get price from priceValue if available, otherwise parse string
-    const originalPrice = game.priceValue ?? (game.price ? parseInt(game.price.replace(/[^\d]/g, ''), 10) : null);
+    const displayPrice = formatGameAmount(getGamePrice(game), game, currencySymbol, exchangeRate);
 
-    const currentPrice = discountPercent !== null && originalPrice !== null
-        ? Math.round(originalPrice * (1 - discountPercent / 100))
-        : originalPrice;
-
-    // Apply exchange rate
-    const finalPrice = currentPrice !== null 
-        ? currentPrice * exchangeRate 
-        : null;
-
-    const displayPrice = finalPrice !== null
-        ? `${finalPrice.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ${currencySymbol}`
-        : '—';
-        
     // Normalization logic for translation
     const getGenreKey = (genre: string): string => {
         const normalized = genre
@@ -58,34 +54,35 @@ export const GameDetailsModal = ({
 
     const translatedGenre = game.genre ? t(`genres.${getGenreKey(game.genre)}`) : '';
     // If translation is missing or equals key, use original genre
-    const displayGenre = (translatedGenre && translatedGenre !== `genres.${getGenreKey(game.genre || '')}`) 
-        ? translatedGenre 
+    const displayGenre = (translatedGenre && translatedGenre !== `genres.${getGenreKey(game.genre || '')}`)
+        ? translatedGenre
         : game.genre;
 
     return (
         <div className={styles.overlay} onClick={onClose}>
-            <div 
-                className={`${styles.modal} ${isDarkMode ? styles.dark : ''}`} 
+            <div
+                className={`${styles.modal} ${isDarkMode ? styles.dark : ''}`}
+                ref={dialogRef} role="dialog" aria-modal="true" aria-label={game.title} tabIndex={-1}
                 onClick={e => e.stopPropagation()}
             >
-                <button className={styles.closeBtn} onClick={onClose}>
+                <button className={styles.closeBtn} onClick={onClose} aria-label={t('aria.close')}>
                     <MdClose />
                 </button>
 
                 <div className={styles.content}>
                     <div className={styles.imageContainer}>
-                        <img src={game.image} alt={game.title} className={styles.gameImage} />
+                        <img src={imageError || !game.image ? getGamePlaceholder(game.title, isDarkMode) : getGameArtwork(game.image, game.id, game.title)} alt={game.title} className={styles.gameImage} onError={() => setImageError(true)} />
                     </div>
-                    
+
                     <div className={styles.details}>
                         <h2 className={styles.title}>{game.title}</h2>
-                        
+
                         {displayGenre && (
                             <div className={styles.tag}>
                                 {displayGenre}
                             </div>
                         )}
-                        
+
                         {(game.developer || game.publisher) && (
                             <div className={styles.infoRow}>
                                 {game.developer && (
@@ -102,19 +99,21 @@ export const GameDetailsModal = ({
                                 )}
                             </div>
                         )}
-                        
+
                         <div className={styles.priceContainer}>
                             <span className={styles.price}>{displayPrice}</span>
-                            {discountPercent !== null && (
+                            {typeof discountPercent === 'number' && discountPercent > 0 && (
                                 <span className={styles.discount}>-{discountPercent}%</span>
                             )}
                         </div>
 
+                        {addedToCart && <p role="status">{language === 'uk' ? 'Додано до кошика' : 'Added to cart'}</p>}
+                        {cartError && <p role="alert">{cartError}</p>}
                         <div className={styles.actions}>
-                            {!isAdmin && onAddToCart && (
+                            {onAddToCart && (
                                 <button
                                     className={styles.cartBtn}
-                                    onClick={() => onAddToCart(game)}
+                                    onClick={async () => setAddedToCart(await onAddToCart(game))}
                                 >
                                     <MdShoppingCart /> {t('aria.addToCart')}
                                 </button>

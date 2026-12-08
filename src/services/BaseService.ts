@@ -16,6 +16,7 @@ class BaseService {
         const skipAuth = BaseService.noAuth.some(p => endpointLower.includes(p.toLowerCase()));
 
         const headers: HeadersInit = {
+            'ngrok-skip-browser-warning': 'true',
             ...(options.headers || {})
         };
 

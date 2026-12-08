@@ -1,268 +1,159 @@
-import { useState } from 'react';
-import { MdKeyboardArrowDown } from 'react-icons/md';
-import type { CartItem } from '@shared/types';
+import { useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { MdDelete } from 'react-icons/md';
+import { rtkApi, type StoreCart, type StoreOrder } from '@shared/api/rtkApi';
+import { useAppDispatch } from '@shared/store/hooks';
+import { useDialog } from '@shared/lib/use-dialog';
 import { translations } from '@shared/lib/i18n';
-import { CartItemComponent } from './CartItem';
-import { PaymentModal } from '../../../components';
+import type { Game } from '@shared/types';
 import styles from './styles.module.css';
-import { useAppDispatch, useAppSelector } from '@shared/store/hooks';
-import { setCurrency } from '@features/Currency/model/currencySlice';
-import { COUNTRIES } from '@shared/const/countries';
-import { rtkApi } from '@shared/api/rtkApi';
 
 interface CartProps {
     isOpen: boolean;
     onClose: () => void;
-    items: CartItem[];
-    onUpdateQuantity: (gameId: number, quantity: number) => void;
-    onRemoveItem: (gameId: number) => void;
-    onToggleAccountType: (gameId: number) => void;
-    onClearCart: () => void;
-    language?: 'en' | 'uk';
-    isDarkMode?: boolean;
+    cart: StoreCart | undefined;
+    games: Game[];
+    loading: boolean;
+    loadFailed: boolean;
+    onReload: () => void;
+    language: 'en' | 'uk';
+    isDarkMode: boolean;
 }
 
-export const Cart = ({
-                         isOpen,
-                         onClose,
-                         items,
-                         onUpdateQuantity,
-                         onRemoveItem,
-                         onToggleAccountType,
-                         onClearCart,
-                         language = 'en',
-                         isDarkMode = false,
-                     }: CartProps) => {
+export const Cart = ({ isOpen, onClose, cart, games, loading, loadFailed, onReload, language, isDarkMode }: CartProps) => {
+    const dialogRef = useDialog(isOpen, onClose);
     const dispatch = useAppDispatch();
-    const selectedCountry = useAppSelector(state => state.currency.selectedCountry);
-    const { data: userProfile } = rtkApi.useGetUserProfileQuery();
-    const [showCountryDropdown, setShowCountryDropdown] = useState(false);
-    const [bonusPointsUsed, setBonusPointsUsed] = useState(0);
-    const [showPaymentModal, setShowPaymentModal] = useState(false);
+    const navigate = useNavigate();
+    const [createOrder] = rtkApi.useCreateStoreOrderMutation();
+    const [startPayment] = rtkApi.useStartStorePaymentMutation();
+    const [getOrder] = rtkApi.useLazyGetStoreOrderQuery();
+    const [removeItem, { isLoading: removing }] = rtkApi.useRemoveStoreCartItemMutation();
+    const [order, setOrder] = useState<{ value: StoreOrder; signature: string }>();
+    const [working, setWorking] = useState(false);
+    const [error, setError] = useState(false);
+    const operation = useRef(false);
+    const request = useRef({ key: '', signature: '' });
+    const items = cart?.items ?? [];
+    const signature = JSON.stringify(items.map(item => item.game_id).sort());
+    const activeOrder = order?.signature === signature ? order.value : undefined;
+    const paid = order?.value.status === 'PAID' || order?.value.status === 'COMPLETED';
+    const uk = language === 'uk';
+    const t = translations[language].cart;
+    const money = (minor: number, currency: string, digits?: number) => {
+        const format = new Intl.NumberFormat(uk ? 'uk-UA' : 'en', {
+            style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits,
+        });
+        return format.format(minor / 10 ** (digits ?? format.resolvedOptions().maximumFractionDigits ?? 2));
+    };
 
-    const t = translations[language];
-    const cart = t.cart;
-    const countryNames = t.countries;
+    const handleCheckout = async () => {
+        if (operation.current || !items.length) return;
+        operation.current = true;
+        setWorking(true);
+        setError(false);
+        try {
+            if (!activeOrder) {
+                if (request.current.signature !== signature)
+                    request.current = { signature, key: crypto.randomUUID() };
+                setOrder({ value: await createOrder(request.current.key).unwrap(), signature });
+                return;
+            }
 
-    const getPrice = (game: { price?: string; priceValue?: number }): number => {
-        // Приоритет: используем priceValue (оригинальная цена из API), если доступна
-        if (game.priceValue !== undefined && game.priceValue !== null) {
-            return game.priceValue;
+            let current = await getOrder(activeOrder.id, false).unwrap();
+            if (current.status === 'PENDING' || current.status === 'DECLINED')
+                current = await startPayment(current.id).unwrap();
+            setOrder({ value: current, signature });
+
+            for (let attempt = 0; current.status === 'PROCESSING' && attempt < 30; attempt++) {
+                await new Promise(resolve => setTimeout(resolve, 500));
+                current = await getOrder(current.id, false).unwrap();
+                setOrder({ value: current, signature });
+            }
+            if (current.status === 'PAID' || current.status === 'COMPLETED') {
+                dispatch(rtkApi.util.invalidateTags([
+                    'StoreCart', { type: 'Product', id: 'USER-PRODUCTS' }, { type: 'Bill', id: 'USER-LIST' },
+                ]));
+            }
+        } catch {
+            setError(true);
+        } finally {
+            operation.current = false;
+            setWorking(false);
         }
-        // Fallback: парсим строку цены
-        if (!game.price) return 0;
-        // Удаляем все нецифровые символы (включая пробелы, запятые, точки, валютные символы)
-        // Это обрабатывает форматы: "1 39 €", "139 €", "1,39 €", "1.39 €", "1 234,56 €"
-        // Просто извлекаем все цифры и объединяем их
-        const digitsOnly = game.price.replace(/\D/g, '');
-        const price = parseInt(digitsOnly, 10);
-        return isNaN(price) ? 0 : price;
     };
 
-    const calculateTotal = (): number => {
-        const totalUah = items.reduce((sum, item) => {
-            const price = getPrice(item.game);
-            return sum + price * item.quantity;
-        }, 0);
-        return totalUah * selectedCountry.rate;
-    };
-
-    const total = calculateTotal();
-    
-    // Calculate total after bonus deduction
-    // 1 bonus point = 0.01 UAH (assuming 100 points = 1 UAH for simplicity, or adjust logic as needed)
-    // Let's assume 1 bonus point = 1 unit of currency for now, or use a conversion rate.
-    // Based on backend logic "bonusPoints = (int)Math.Floor(amountInUah * 0.1m)", 1 UAH spent gives 0.1 points.
-    // Usually 1 point = 1 unit of currency in redemption or a specific ratio.
-    // Let's assume 1 Bonus Point = 1 UAH discount.
-    const discountFromBonuses = bonusPointsUsed * selectedCountry.rate; 
-    const finalTotal = Math.max(0, total - discountFromBonuses);
-    
-    const formattedTotal = total.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-    const formattedFinalTotal = finalTotal.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-    
-    const bonuses = Math.floor((finalTotal / selectedCountry.rate) * 0.1); // Bonuses calculated on paid amount
-
-    const handleGoToPayment = () => {
-        if (items.length === 0) return;
-        console.log('Opening payment modal...', { total: finalTotal, items, bonusPointsUsed });
-        setShowPaymentModal(true);
-    };
-
-    const handlePaymentSuccess = () => {
-        console.log('Payment successful!');
-        onClearCart();
-        setShowPaymentModal(false);
-        alert(language === 'uk' ? 'Оплата успішна!' : 'Payment successful!');
+    const remove = async (id: string) => {
+        setError(false);
+        try { await removeItem(id).unwrap(); }
+        catch { setError(true); }
     };
 
     if (!isOpen) return null;
 
-    return (
-        <>
-            {/* Overlay */}
-            <div
-                className={`${styles.overlay} ${isDarkMode ? styles.dark : ''}`}
-                onClick={onClose}
-            />
-
-            {/* Cart popup */}
-            <div className={`${styles.cartPopup} ${isDarkMode ? styles.dark : ''}`}>
-                {/* Header */}
-                <div className={styles.header}>
-                    <h2>{cart.shoppingCart}</h2>
-                    <button className={styles.continueBtn} onClick={onClose}>
-                        {cart.continueShopping}
+    return <>
+        <div className={`${styles.overlay} ${isDarkMode ? styles.dark : ''}`} onClick={onClose} />
+        <div className={`${styles.cartPopup} ${isDarkMode ? styles.dark : ''}`} ref={dialogRef}
+            role="dialog" aria-modal="true" aria-label={t.shoppingCart} tabIndex={-1}>
+            <div className={styles.header}>
+                <h2>{t.shoppingCart}</h2>
+                <button type="button" className={styles.continueBtn} onClick={onClose}>{t.continueShopping}</button>
+            </div>
+            <div className={styles.content}>
+                <div className={styles.itemsList}>
+                    {loading && <p role="status">{uk ? 'Завантаження кошика…' : 'Loading cart…'}</p>}
+                    {loadFailed && <p role="alert">
+                        {uk ? 'Не вдалося завантажити кошик.' : 'Could not load the cart.'}{' '}
+                        <button type="button" className={styles.continueBtn} onClick={onReload}>{uk ? 'Повторити' : 'Retry'}</button>
+                    </p>}
+                    {!loading && !loadFailed && !items.length && <p className={styles.emptyCart}>{t.emptyCart}</p>}
+                    {items.map(item => {
+                        const game = games.find(game => game.storeGameId === item.game_id);
+                        return <div key={item.game_id} className={styles.cartItem}>
+                            {game?.image && <img className={styles.gameImage} src={game.image} alt="" />}
+                            <div className={styles.itemInfo}>
+                                <h3>{item.title}</h3>
+                                <p>{money(item.unit_price_minor, item.currency ?? cart!.currency, item.currency_digits ?? cart?.currency_digits)}</p>
+                            </div>
+                            <button type="button" className={styles.deleteBtn} disabled={working || removing}
+                                onClick={() => void remove(item.game_id)} aria-label={`${t.deleteItem}: ${item.title}`}>
+                                <MdDelete />
+                            </button>
+                        </div>;
+                    })}
+                </div>
+                <div className={styles.summary}>
+                    <div className={styles.totalRow}>
+                        <span>{t.total}</span>
+                        <span className={styles.totalPrice}>
+                            {cart?.total_minor === null ? '—'
+                                : money(activeOrder?.total_minor ?? cart?.total_minor ?? 0,
+                                    activeOrder?.currency ?? cart?.currency ?? 'UAH', activeOrder?.currency_digits ?? cart?.currency_digits)}
+                        </span>
+                    </div>
+                    {cart?.total_minor === null && <p role="alert">
+                        {uk ? 'Залиште в кошику ігри в одній валюті.' : 'Keep games in one currency to continue.'}
+                    </p>}
+                    {activeOrder?.status === 'DECLINED' && <p role="alert">
+                        {uk ? 'Платіж відхилено. Можна повторити оплату цього замовлення.' : 'Payment declined. You can retry this order.'}
+                    </p>}
+                    {error && <p role="alert">{uk ? 'Дію не завершено. Спробуйте ще раз.' : 'The action could not be completed. Try again.'}</p>}
+                    {paid && !items.length && <div className={styles.purchaseSuccess} role="status">
+                        <p>{uk ? 'Оплачено. Ігри доступні у бібліотеці.' : 'Paid. Your games are in the library.'}</p>
+                        <button type="button" className={styles.continueBtn} onClick={() => { onClose(); navigate('/profile'); }}>
+                            {uk ? 'Відкрити бібліотеку' : 'Open library'}
+                        </button>
+                    </div>}
+                    <button type="button" className={styles.paymentBtn} onClick={() => void handleCheckout()}
+                        disabled={!items.length || cart?.total_minor === null || loading || loadFailed || working || removing
+                            || activeOrder?.status === 'PAID' || activeOrder?.status === 'COMPLETED'}>
+                        {working ? (uk ? 'Обробка…' : 'Processing…')
+                            : activeOrder?.status === 'PROCESSING' ? (uk ? 'Перевірити оплату' : 'Check payment')
+                            : activeOrder?.status === 'DECLINED' ? (uk ? 'Повторити оплату' : 'Retry payment')
+                            : activeOrder ? (uk ? 'Оплатити' : 'Pay')
+                            : (uk ? 'Оформити замовлення' : 'Place order')}
                     </button>
                 </div>
-
-                <div className={styles.content}>
-                    {/* Left side - Items */}
-                    <div className={styles.itemsList}>
-                        {items.length === 0 ? (
-                            <p className={styles.emptyCart}>{cart.emptyCart}</p>
-                        ) : (
-                            <>
-                                {items.map(item => (
-                                    <CartItemComponent
-                                        key={item.game.id}
-                                        item={item}
-                                        language={language}
-                                        isDarkMode={isDarkMode}
-                                        currencySymbol={selectedCountry.symbol}
-                                        exchangeRate={selectedCountry.rate}
-                                        onUpdateQuantity={onUpdateQuantity}
-                                        onRemoveItem={onRemoveItem}
-                                        onToggleAccountType={onToggleAccountType}
-                                    />
-                                ))}
-                                <button className={styles.clearCartBtn} onClick={onClearCart}>
-                                    {cart.clearCart}
-                                </button>
-                            </>
-                        )}
-                    </div>
-
-                    {/* Right side - Summary */}
-                    <div className={styles.summary}>
-                        <div className={styles.countrySelect}>
-                            <label>{cart.country}</label>
-                            <div className={styles.dropdown}>
-                                <button
-                                    className={styles.countryBtn}
-                                    onClick={() => setShowCountryDropdown(prev => !prev)}
-                                >
-                                    {countryNames[selectedCountry.nameKey as keyof typeof countryNames]} ({selectedCountry.currency})
-                                    <MdKeyboardArrowDown
-                                        className={`${styles.arrow} ${showCountryDropdown ? styles.rotated : ''}`}
-                                    />
-                                </button>
-                                {showCountryDropdown && (
-                                    <div className={`${styles.countryDropdown} ${styles.visible}`}>
-                                        {COUNTRIES.map(country => (
-                                            <button
-                                                key={country.nameKey}
-                                                className={styles.countryOption}
-                                                onClick={() => {
-                                                    dispatch(setCurrency(country));
-                                                    setShowCountryDropdown(false);
-                                                }}
-                                            >
-                                                {countryNames[country.nameKey as keyof typeof countryNames]} ({country.currency})
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-
-                        <div className={styles.totalRow}>
-                            <span>{cart.total}</span>
-                            <span className={styles.totalPrice}>
-                                {formattedTotal} {selectedCountry.symbol}
-                            </span>
-                        </div>
-
-                        <div className={styles.bonusSection}>
-                            <h3>{cart.bonusesLuden}</h3>
-                            {userProfile ? (
-                                <div className={styles.bonusControl}>
-                                    <div className={styles.bonusInfo}>
-                                        <span>{cart.available}: {userProfile.bonusPoints}</span>
-                                        <span>{cart.used}: {bonusPointsUsed}</span>
-                                    </div>
-                                    <div className={styles.sliderContainer}>
-                                        <input
-                                            type="range"
-                                            min="0"
-                                            max={Math.min(userProfile.bonusPoints, Math.floor(total / selectedCountry.rate))} 
-                                            value={bonusPointsUsed}
-                                            onChange={e => setBonusPointsUsed(parseInt(e.target.value))}
-                                            className={styles.bonusSlider}
-                                        />
-                                        <div 
-                                            className={styles.sliderFill} 
-                                            style={{ width: `${(bonusPointsUsed / Math.min(userProfile.bonusPoints, Math.floor(total / selectedCountry.rate))) * 100}%` }}
-                                        ></div>
-                                    </div>
-                                </div>
-                            ) : (
-                                <p>{cart.loginToUseBonuses || 'Login to use bonuses'}</p>
-                            )}
-                        </div>
-
-                        <div className={styles.finalTotal}>
-                            <div className={styles.finalRow}>
-                                <span>{cart.totalAmount}</span>
-                                <div className={styles.priceColumn}>
-                                    {bonusPointsUsed > 0 && (
-                                        <span className={styles.originalPrice}>
-                                            {formattedTotal} {selectedCountry.symbol}
-                                        </span>
-                                    )}
-                                    <span className={styles.finalPrice}>
-                                        {formattedFinalTotal} {selectedCountry.symbol}
-                                    </span>
-                                </div>
-                            </div>
-                            <div className={styles.rewardRow}>
-                                <span>
-                                    {cart.reward} {bonuses} {cart.bonusesLudenReward}
-                                </span>
-                            </div>
-                        </div>
-
-                        <button
-                            className={styles.paymentBtn}
-                            onClick={handleGoToPayment}
-                            disabled={items.length === 0}
-                        >
-                            {cart.goToPayment}
-                        </button>
-                    </div>
-                </div>
             </div>
-
-            {/* Payment Modal */}
-            <PaymentModal
-                isOpen={showPaymentModal}
-                onClose={() => {
-                    console.log('Closing payment modal');
-                    setShowPaymentModal(false);
-                }}
-                totalAmount={finalTotal}
-                currency={selectedCountry.currency}
-                currencySymbol={selectedCountry.symbol}
-                bonusPointsUsed={bonusPointsUsed}
-                cartItems={items.map(item => ({
-                    productId: item.game.id,
-                    quantity: item.quantity,
-                    price: getPrice(item.game),
-                }))}
-                onPaymentSuccess={handlePaymentSuccess}
-                language={language}
-                isDarkMode={isDarkMode}
-            />
-        </>
-    );
+        </div>
+    </>;
 };

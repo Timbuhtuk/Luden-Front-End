@@ -1,6 +1,10 @@
 // Client-side models (for UI components)
 
 export interface Game {
+  storeGameId?: string;
+  genres?: string[];
+  currency?: string;
+  currencyDigits?: number;
     id: number;
     title: string;
     image: string;

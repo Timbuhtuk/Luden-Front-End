@@ -18,14 +18,65 @@ import type {
   FavoriteDto,
 } from '@shared/types';
 
+export interface StoreCart {
+  items: Array<{ game_id: string; title: string; quantity: number; unit_price_minor: number; currency: string; currency_digits?: number }>;
+  total_minor: number | null;
+  currency: string;
+  currency_digits?: number;
+}
+
+export interface StoreOrder {
+  id: string;
+  status: 'PENDING' | 'PROCESSING' | 'DECLINED' | 'PAID' | 'COMPLETED';
+  total_minor: number;
+  currency: string;
+  currency_digits?: number;
+}
+
 /**
  * Централизованный RTK Query API для всех запросов
  */
 export const rtkApi = createApi({
   reducerPath: 'rtkApi',
   baseQuery: rtkBaseQuery,
-  tagTypes: ['User', 'Product', 'Bill', 'License', 'File', 'Payment', 'Favorite'],
+  tagTypes: ['User', 'Product', 'Bill', 'License', 'File', 'Payment', 'Favorite', 'StoreCart'],
   endpoints: (builder) => ({
+    registerStoreAccount: builder.mutation<{ session: { token: string } }, {
+      email: string; password: string; password_confirmation: string;
+    }>({
+      query: (body) => ({ url: '/auth/register', method: 'POST', body, withAuth: false }),
+    }),
+
+    loginStoreAccount: builder.mutation<{ session: { token: string } }, { email: string; password: string }>({
+      query: (body) => ({ url: '/auth/login', method: 'POST', body, withAuth: false }),
+    }),
+
+    getStoreCart: builder.query<StoreCart, void>({
+      query: () => ({ url: '/cart' }),
+      providesTags: ['StoreCart'],
+    }),
+
+    addStoreCartItem: builder.mutation<StoreCart, string>({
+      query: (game_id) => ({ url: '/cart/items', method: 'POST', body: { game_id } }),
+      invalidatesTags: ['StoreCart'],
+    }),
+
+    removeStoreCartItem: builder.mutation<void, string>({
+      query: (id) => ({ url: '/cart/items/' + id, method: 'DELETE' }),
+      invalidatesTags: ['StoreCart'],
+    }),
+
+    createStoreOrder: builder.mutation<StoreOrder, string>({
+      query: (key) => ({ url: '/orders', method: 'POST', headers: { 'Idempotency-Key': key } }),
+    }),
+
+    startStorePayment: builder.mutation<StoreOrder, string>({
+      query: (id) => ({ url: '/orders/' + id + '/payment', method: 'POST' }),
+    }),
+
+    getStoreOrder: builder.query<StoreOrder, string>({
+      query: (id) => ({ url: '/orders/' + id }),
+    }),
     // ==================== Authorization ====================
     login: builder.mutation<{ token?: string; message?: string }, UserLoginDTO>({
       query: (data) => ({
@@ -117,7 +168,7 @@ export const rtkApi = createApi({
       query: () => ({
         url: API_ENDPOINTS.product.list,
         method: 'GET',
-        withAuth: true,
+        withAuth: false,
       }),
       providesTags: [{ type: 'Product', id: 'LIST' }],
     }),
@@ -126,7 +177,7 @@ export const rtkApi = createApi({
       query: (id) => ({
         url: API_ENDPOINTS.product.byId(id),
         method: 'GET',
-        withAuth: true,
+        withAuth: false,
       }),
       providesTags: (_result, _error, id) => [{ type: 'Product', id }],
     }),
@@ -368,6 +419,21 @@ export const rtkApi = createApi({
         { type: 'Favorite', id: 'LIST' },
         { type: 'Favorite', id: `CHECK-${productId}` },
       ],
+    }),
+
+    // Local checkout records ownership without contacting a payment gateway.
+    demoCheckout: builder.mutation<{ billId: number; status: string }, {
+      requestId: string;
+      items: Array<{ productId: number; quantity: number }>;
+      bonusPointsUsed: number;
+    }>({
+      query: (body) => ({ url: '/checkout/demo', method: 'POST', body, withAuth: true, retries: 0 }),
+      invalidatesTags: (result) => result ? [
+        { type: 'User', id: 'PROFILE' },
+        { type: 'Product', id: 'USER-PRODUCTS' },
+        { type: 'Bill', id: 'USER-LIST' },
+        { type: 'Bill', id: 'LIST' },
+      ] : [],
     }),
 
     // ==================== Payment ====================

@@ -1,7 +1,8 @@
-const storageUrl = localStorage.getItem('apiBaseUrl');
-export const API_BASE_URL = storageUrl || import.meta.env.VITE_API_BASE_URL || '/api';
+import { normalizeApiBase } from './api-url';
 
-export const baseDomain = storageUrl || "https://Localhost:5195/api/";
+export const API_BASE_URL = normalizeApiBase(import.meta.env.VITE_API_BASE_URL);
+
+export const baseDomain = `${API_BASE_URL}/`;
 
 export const API_ENDPOINTS = {
     authorization: {

@@ -14,13 +14,19 @@ export const uk = {
 
   // Categories
   allGames: 'Всі ігри',
+  allDiscounts: 'Усі знижки',
   off50: '50%+ Знижка',
-  off30: '30%–49% Знижка',
+  off30: '30%+ Знижка',
   under10: 'До 10€',
   freeGames: 'Безкоштовні ігри',
 
   // Messages
   noGames: 'Ігор не знайдено.',
+  errorLoadingProducts: 'Не вдалося завантажити каталог. Спробуйте ще раз.',
+  errorDeletingBill: 'Не вдалося видалити чек.',
+  confirmDeleteBill: 'Видалити цей чек?',
+  deleteBill: 'Видалити чек',
+  retry: 'Спробувати знову',
   loading: 'Завантаження...',
 
   // Auth - Login Page
@@ -44,6 +50,7 @@ export const uk = {
 
   // Auth - Registration Page
   registration: {
+    unknownError: 'Невідома помилка',
     welcome: 'Ласкаво просимо до',
     subtitle: 'Збирайте свою колекцію легендарних ігор - почніть зараз!',
     email: 'Електронна пошта',
@@ -214,6 +221,15 @@ export const uk = {
 
   // Aria Labels
   aria: {
+      profileAvatar: 'Аватар профілю',
+      toggleCurrency: 'Вибрати валюту',
+      close: 'Закрити',
+      searchGames: 'Пошук ігор',
+      profile: 'Профіль',
+      clearEmail: 'Очистити електронну пошту',
+      clearPassword: 'Очистити пароль',
+      showPassword: 'Показати пароль',
+      hidePassword: 'Приховати пароль',
     addToCart: 'Додати до кошика',
     removeFromFavorites: 'Видалити з обраного',
     addToFavorites: 'Додати до обраного',

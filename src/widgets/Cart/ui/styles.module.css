@@ -582,3 +582,12 @@
         max-height: 95vh;
     }
 }
+
+.priceContainer, .priceColumn { display: flex; flex-direction: column; }
+.oldPrice, .originalPrice { color: var(--text-secondary); text-decoration: line-through; }
+.discountedPrice { font-weight: 700; }
+.rewardRow, .finalTotal { display: flex; justify-content: space-between; gap: 8px; }
+.finalTotal { font-weight: bold; }
+.purchaseSuccess { color: var(--text-primary); margin: 12px 0; }
+.cartPopup { max-height: calc(100dvh - 24px); }
+.content { min-height: 0; overflow-y: auto; }

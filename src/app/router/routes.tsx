@@ -1,4 +1,4 @@
-import { createBrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, createHashRouter } from 'react-router-dom';
 import { App } from '@app/App';
 import { LoginPage } from '@pages/LoginPage';
 import { RegistrationPage } from '@pages/RegistrationPage';
@@ -7,7 +7,9 @@ import { ForgotPasswordPage } from '@pages/ForgotPasswordPage';
 import { EditProfilePage } from '@pages/EditProfilePage';
 import { StorePage } from '@pages/StorePage';
 
-export const router = createBrowserRouter(
+const createRouter = import.meta.env.MODE === 'pages' ? createHashRouter : createBrowserRouter;
+
+export const router = createRouter(
     [
         {
             element: <App />,
@@ -39,8 +41,8 @@ export const router = createBrowserRouter(
             ],
         },
     ],
-    {
-        basename: '/Luden-Front-End',
+    import.meta.env.MODE === 'pages' ? undefined : {
+        basename: import.meta.env.BASE_URL,
     }
 );
 

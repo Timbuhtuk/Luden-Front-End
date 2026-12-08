@@ -1,277 +1,121 @@
-import type { BaseQueryFn, FetchArgs, FetchBaseQueryError } from '@reduxjs/toolkit/query';
+import type { BaseQueryFn, FetchArgs } from '@reduxjs/toolkit/query';
 import { API_BASE_URL } from '@shared/config';
-import { normalizeResponse, type ApiResponse } from '@shared/types/api';
+import { getApiAddressSpace, getApiRequestUrl } from '@shared/config/api-url';
 import { toSearchParams } from './params-utils';
 
-// Расширяем FetchArgs для поддержки наших опций
 interface CustomFetchArgs extends FetchArgs {
-  withAuth?: boolean;
-  timeoutMs?: number;
-  retries?: number;
-  bodyType?: 'json' | 'form' | 'raw';
+    withAuth?: boolean;
+    timeoutMs?: number;
+    retries?: number;
+    bodyType?: 'json' | 'form' | 'raw';
 }
 
-// Тип ошибки для RTK Query
-type CustomFetchBaseQueryError = FetchBaseQueryError & {
-  data?: {
-    success: false;
+interface ApiError {
     status: number;
-    message: string;
-    errors?: string[];
-    details?: string[];
-  };
-};
+    data: { success: false; status: number; message: string; errors: string[] };
+}
 
-/**
- * Кастомный baseQuery с поддержкой специфики API
- */
-export const rtkBaseQuery: BaseQueryFn<
-  CustomFetchArgs,
-  unknown,
-  CustomFetchBaseQueryError
-> = async (args) => {
-  const {
-    url,
-    method = 'GET',
-    withAuth = true,
-    timeoutMs = 15000,
-    retries = 0,
-    params,
-    bodyType = 'json',
-    headers: restHeaders,
-    ...rest
-  } = args as CustomFetchArgs;
+function getError(status: number, message: string, errors: string[] = []): { error: ApiError }
+{
+    return { error: { status, data: { success: false, status, message, errors: errors.length ? errors : [message] } } };
+}
 
-  // Построение URL с параметрами
-  let fullUrl = `${API_BASE_URL}${url}`;
-  if (params) {
-    const qs = toSearchParams(params).toString();
-    if (qs) fullUrl += `?${qs}`;
-  }
+function getMessages(value: unknown): string[]
+{
+    if (typeof value === 'string') return [value];
+    if (Array.isArray(value)) return value.flatMap(getMessages);
+    if (value && typeof value === 'object') return Object.values(value).flatMap(getMessages);
+    return [];
+}
 
-  // Подготовка headers
-  const headers: Record<string, string> = {};
+export const rtkBaseQuery: BaseQueryFn<CustomFetchArgs, unknown, ApiError> = async (args, api) =>
+{
+    const { url, method = 'GET', withAuth = true, timeoutMs = 15000, retries = 0, params, bodyType = 'json', headers: providedHeaders, body, ...options } = args;
+    let requestUrl = getApiRequestUrl(API_BASE_URL, url);
+    const query = toSearchParams(params).toString();
+    if (query) requestUrl += (requestUrl.includes('?') ? '&' : '?') + query;
 
-  // Авторизация
-  if (withAuth) {
-    const token = localStorage.getItem('authToken') || sessionStorage.getItem('authToken');
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    const headers = new Headers();
+    if (providedHeaders instanceof Headers) providedHeaders.forEach((value, key) => headers.set(key, value));
+    else if (Array.isArray(providedHeaders)) {
+        for (const [key, value] of providedHeaders) if (key && value !== undefined) headers.set(key, value);
+    } else {
+        for (const [key, value] of Object.entries(providedHeaders || {})) if (value !== undefined) headers.set(key, value);
     }
-  }
+    if (withAuth) {
+        const token = localStorage.getItem('authToken') || sessionStorage.getItem('authToken');
+        if (token) headers.set('Authorization', `Bearer ${token}`);
+    }
 
-  // Подготовка body
-  let finalBody = rest.body;
-  
-  if (rest.body !== undefined && rest.body !== null) {
-    if (bodyType === 'form' && !(rest.body instanceof FormData)) {
-      // Если bodyType = 'form', но body не FormData, конвертируем объект в FormData
-      const formData = new FormData();
-      if (typeof rest.body === 'object') {
-        Object.entries(rest.body as Record<string, unknown>).forEach(([key, value]) => {
-          if (value !== undefined && value !== null) {
-            if (value instanceof File) {
-              formData.append(key, value);
-            } else {
-              formData.append(key, String(value));
+    let requestBody: BodyInit | undefined;
+    if (body !== undefined && body !== null) {
+        if (body instanceof FormData) requestBody = body;
+        else if (bodyType === 'form' && typeof body === 'object') {
+            const form = new FormData();
+            for (const [key, value] of Object.entries(body)) {
+                if (value !== undefined && value !== null) form.append(key, value instanceof Blob ? value : String(value));
             }
-          }
-        });
-      }
-      finalBody = formData;
-    } else if (bodyType === 'raw') {
-      // Для raw bodyType сериализуем примитивные типы в JSON
-      headers['Content-Type'] = 'application/json';
-      if (typeof rest.body === 'string' || typeof rest.body === 'number' || typeof rest.body === 'boolean') {
-        finalBody = JSON.stringify(rest.body);
-      } else {
-        // Для объектов и других типов - сериализуем как обычно
-        finalBody = JSON.stringify(rest.body);
-      }
-    } else if (!(rest.body instanceof FormData) && typeof rest.body === 'object') {
-      // Для JSON объектов - сериализуем в строку
-      headers['Content-Type'] = 'application/json';
-      finalBody = JSON.stringify(rest.body);
-    } else if (!(rest.body instanceof FormData)) {
-      // Для других типов (строки, числа и т.д.) - сериализуем в JSON
-      headers['Content-Type'] = 'application/json';
-      finalBody = JSON.stringify(rest.body);
-    }
-  }
-
-  // Объединяем headers
-  const finalHeaders: HeadersInit = {
-    ...headers,
-    ...(restHeaders as Record<string, string>),
-  };
-
-  // Выполнение запроса с retry логикой
-  let lastError: Error | null = null;
-
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    if (attempt > 0) {
-      // Задержка перед retry (экспоненциальная)
-      const delay = 300 * Math.pow(2, attempt - 1);
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
-
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-      const { body: _, ...fetchOptions } = rest;
-      const response = await fetch(fullUrl, {
-        ...fetchOptions,
-        method,
-        headers: finalHeaders,
-        signal: controller.signal,
-        body: finalBody,
-      });
-
-      clearTimeout(timeoutId);
-
-      const status = response.status;
-      const contentType = response.headers.get('content-type') || '';
-
-      // Обработка 401
-      if (status === 401 && withAuth) {
-        // Очищаем токен и возвращаем ошибку
-        localStorage.removeItem('authToken');
-        sessionStorage.removeItem('authToken');
-        return {
-          error: {
-            status: 401,
-            data: {
-              success: false,
-              status: 401,
-              message: 'Необхідна авторизація',
-              errors: ['Необхідна авторизація'],
-            },
-          } as CustomFetchBaseQueryError,
-        };
-      }
-
-      // Обработка не-JSON ответов (204, файлы и т.д.)
-      if (status === 204 || !contentType.includes('application/json')) {
-        const text = await response.text().catch(() => '');
-
-        if (!response.ok) {
-          return {
-            error: {
-              status: status,
-              data: {
-                success: false,
-                status,
-                message: text || response.statusText || `HTTP ${status}`,
-                errors: [text || response.statusText || `HTTP ${status}`],
-              },
-            } as CustomFetchBaseQueryError,
-          };
+            requestBody = form;
+        } else {
+            headers.set('Content-Type', 'application/json');
+            requestBody = JSON.stringify(body);
         }
-
-        return { data: text || 'OK' };
-      }
-
-      // Обработка JSON ответов
-      let raw: any;
-      try {
-        raw = await response.json();
-      } catch {
-        return {
-          error: {
-            status: status,
-            data: {
-              success: false,
-              status,
-              message: 'Invalid JSON response',
-              errors: ['Invalid JSON response'],
-            },
-          } as CustomFetchBaseQueryError,
-        };
-      }
-
-      // Если ответ не соответствует стандартной структуре API (например, просто { token: "..." }),
-      // обрабатываем его как успешный ответ с данными
-      if (!('success' in raw) && response.ok) {
-        // Прямой ответ от сервера без обертки API
-        return {
-          data: raw,
-          meta: {
-            success: true,
-            status,
-            message: '',
-          },
-        };
-      }
-
-      // Нормализация ответа со стандартной структурой API
-      const normalized = normalizeResponse(raw as ApiResponse<unknown>, status);
-
-      // Проверка на ошибку
-      if (!response.ok || normalized.success === false) {
-        return {
-          error: {
-            status: normalized.status,
-            data: {
-              success: false,
-              status: normalized.status,
-              message: normalized.message || response.statusText || `HTTP ${status}`,
-              errors: normalized.errors ?? normalized.details ?? [normalized.message || `HTTP ${status}`],
-              details: normalized.details,
-            },
-          } as CustomFetchBaseQueryError,
-        };
-      }
-
-      // Успешный ответ - извлекаем data и обрабатываем "empty list"
-      let data = normalized.data;
-      
-      // Обработка "empty list" для пустых коллекций
-      if (data === 'empty list') {
-        data = [];
-      }
-
-      return {
-        data,
-        meta: {
-          success: normalized.success,
-          status: normalized.status,
-          message: normalized.message,
-          errors: normalized.errors,
-          details: normalized.details,
-        },
-      };
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error('Network error');
-
-      // Если это последняя попытка, возвращаем ошибку
-      if (attempt === retries) {
-        return {
-          error: {
-            status: 0,
-            data: {
-              success: false,
-              status: 0,
-              message: lastError.message,
-              errors: [lastError.message],
-            },
-          } as CustomFetchBaseQueryError,
-        };
-      }
     }
-  }
+    if (requestBody instanceof FormData) headers.delete('Content-Type');
 
-  // Не должно сюда дойти, но на всякий случай
-  return {
-    error: {
-      status: 0,
-      data: {
-        success: false,
-        status: 0,
-        message: lastError?.message || 'Unknown error',
-        errors: [lastError?.message || 'Unknown error'],
-      },
-    } as CustomFetchBaseQueryError,
-  };
+    for (let q = 0; q <= retries; q++) {
+        if (api.signal.aborted) return getError(0, 'Request cancelled.');
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        api.signal.addEventListener('abort', abort, { once: true });
+        const timeout = setTimeout(abort, timeoutMs);
+        try {
+            const requestOptions: RequestInit & { targetAddressSpace?: 'loopback' } = {
+                ...options, method, headers, body: requestBody, signal: controller.signal,
+                targetAddressSpace: getApiAddressSpace(requestUrl),
+            };
+            const response = await fetch(requestUrl, requestOptions);
+            const status = response.status;
+            if (status === 401 && withAuth) {
+                localStorage.removeItem('authToken');
+                sessionStorage.removeItem('authToken');
+            }
+            if (status === 204) return { data: null };
+
+            const contentType = response.headers.get('content-type') || '';
+            if (response.ok && /^(image\/|application\/octet-stream)/i.test(contentType))
+                return { data: await response.blob() };
+
+            const text = await response.text();
+            let raw: unknown = text;
+            if (/\bjson\b/i.test(contentType)) {
+                try { raw = text ? JSON.parse(text) : null; }
+                catch { return getError(status, 'The server returned invalid JSON.'); }
+            } else if (response.ok && /^\s*<!?\s*(?:doctype|html)/i.test(text)) {
+                return getError(status, 'The API returned a web page instead of data. Check the server address.');
+            }
+
+            const record = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+            if (!response.ok || record?.success === false) {
+                const errors = getMessages(record?.errors ?? record?.details);
+                const nestedError = record?.error && typeof record.error === 'object'
+                    ? record.error as { message?: unknown } : null;
+                const message = typeof record?.message === 'string' ? record.message
+                    : typeof nestedError?.message === 'string' ? nestedError.message
+                    : typeof record?.title === 'string' ? record.title
+                    : errors[0] || (typeof raw === 'string' && !/^\s*</.test(raw) ? raw : response.statusText) || `HTTP ${status}`;
+                return getError(status, message, errors);
+            }
+
+            const data = record && 'success' in record && 'data' in record ? record.data : raw;
+            return { data: data === 'empty list' ? [] : data };
+        } catch (error) {
+            if (api.signal.aborted) return getError(0, 'Request cancelled.');
+            if (q === retries) return getError(0, controller.signal.aborted ? 'The server did not respond in time.' : error instanceof Error ? error.message : 'Network error.');
+        } finally {
+            clearTimeout(timeout);
+            api.signal.removeEventListener('abort', abort);
+        }
+    }
+    return getError(0, 'Network error.');
 };
-

@@ -14,6 +14,7 @@ export const en = {
 
   // Categories
   allGames: 'All Games',
+  allDiscounts: 'All discounts',
   off50: '50%+ Off',
   off30: '30%+ Off',
   under10: 'Under 10€',
@@ -21,6 +22,11 @@ export const en = {
 
   // Messages
   noGames: 'No games found.',
+  errorLoadingProducts: 'Unable to load the catalog. Please try again.',
+  errorDeletingBill: 'Unable to delete the bill.',
+  confirmDeleteBill: 'Delete this bill?',
+  deleteBill: 'Delete bill',
+  retry: 'Try again',
   loading: 'Loading...',
 
   // Auth - Login Page
@@ -44,6 +50,7 @@ export const en = {
 
   // Auth - Registration Page
   registration: {
+    unknownError: 'Unknown error',
     welcome: 'Welcome to',
     subtitle: 'Build your collection of legendary games - start now!',
     email: 'Email',
@@ -214,6 +221,15 @@ export const en = {
 
   // Aria Labels
   aria: {
+      profileAvatar: 'Profile avatar',
+      toggleCurrency: 'Select currency',
+      close: 'Close',
+      searchGames: 'Search games',
+      profile: 'Profile',
+      clearEmail: 'Clear email',
+      clearPassword: 'Clear password',
+      showPassword: 'Show password',
+      hidePassword: 'Hide password',
     addToCart: 'Add to cart',
     removeFromFavorites: 'Remove from favorites',
     addToFavorites: 'Add to favorites',
