@@ -185,3 +185,5 @@
 * {
     transition: background 0.3s ease, color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
 }
+.ownedLabel { display: block; padding: 0 12px 12px; color: #333; font-size: .875rem; text-align: center; }
+.ownedLabelDark { color: #eee; }

@@ -133,6 +133,10 @@ export const en = {
   // Cart
     cart: {
         shoppingCart: 'Shopping cart',
+        inLibrary: 'In library',
+        alreadyOwned: 'This game is already in your library.',
+        currencyConflict: 'Your cart contains games in another currency.',
+        addFailed: 'Could not add the game to the cart.',
         continueShopping: 'Continue shopping',
         forMyAccount: 'For my account',
         forGift: 'For gift',

@@ -13,7 +13,8 @@
     "deploy": "gh-pages -d dist/pages",
     "android": "npm run build && npx cap sync && npx cap open android",
     "build:apk": "powershell -ExecutionPolicy Bypass -File ./build-apk.ps1",
-    "build:pages": "tsc -b && vite build --mode pages --outDir dist/pages"
+    "build:pages": "tsc -b && vite build --mode pages --outDir dist/pages",
+    "test": "node --test verification/api-client.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.0.0",

@@ -84,7 +84,7 @@ export const GameCard = ({
                     </button>
                 )}
 
-                {onAddToCart && (
+                {onAddToCart && !game.isOwned && (
                     <button
                         type="button"
                         className={styles.addToCartButton}
@@ -106,6 +106,7 @@ export const GameCard = ({
                 </div>
             </div>
             {onClick ? <button type="button" className={styles.gameTitle}>{game.title}</button> : <p className={styles.gameTitle}>{game.title}</p>}
+            {game.isOwned && <span className={`${cardStyles.ownedLabel} ${isDarkMode ? cardStyles.ownedLabelDark : ''}`}>{t('cart.inLibrary')}</span>}
         </div>
     );
 };

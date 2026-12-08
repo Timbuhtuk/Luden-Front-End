@@ -56,6 +56,11 @@ export const rtkApi = createApi({
       providesTags: ['StoreCart'],
     }),
 
+    getStoreLibrary: builder.query<Array<{ id: string }>, void>({
+      query: () => ({ url: '/me/library' }),
+      providesTags: [{ type: 'Product', id: 'USER-PRODUCTS' }],
+    }),
+
     addStoreCartItem: builder.mutation<StoreCart, string>({
       query: (game_id) => ({ url: '/cart/items', method: 'POST', body: { game_id } }),
       invalidatesTags: ['StoreCart'],

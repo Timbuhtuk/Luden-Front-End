@@ -203,6 +203,9 @@ export const StorePage = () => {
     const token = localStorage.getItem('authToken') || sessionStorage.getItem('authToken');
     const { data: cart, isLoading: cartLoading, isError: cartLoadFailed, refetch: refetchCart } =
         rtkApi.useGetStoreCartQuery(undefined, { skip: !token });
+    const { data: library, isLoading: libraryLoading, refetch: refetchStoreLibrary } =
+        rtkApi.useGetStoreLibraryQuery(undefined, { skip: !token });
+    const ownedGameIds = useMemo(() => new Set(library?.map(game => game.id)), [library]);
     const [addCartItem] = rtkApi.useAddStoreCartItemMutation();
     const { data: favoritesData } = useGetFavoritesQuery(undefined, { skip: !token });
     const [addFavorite] = useAddFavoriteMutation();
@@ -230,11 +233,12 @@ export const StorePage = () => {
             genre: product.category || product.region?.name || undefined,
             genres: product.genres,
             isFavorite: favoriteProductIds.has(product.id),
+            isOwned: !!product.storeGameId && ownedGameIds.has(product.storeGameId),
             discountPercent: product.discountPercentage || null,
             developer: product.developer,
             publisher: product.publisher,
         }));
-    }, [productsData, favoriteProductIds]);
+    }, [productsData, favoriteProductIds, ownedGameIds]);
 
     // === ЖАНРИ (динамічно з продуктів) ===
     const genres = useMemo(() => {
@@ -303,15 +307,25 @@ export const StorePage = () => {
             return false;
         }
         setCartError('');
+        if (game.isOwned) {
+            setCartError(t('cart.alreadyOwned'));
+            return false;
+        }
         try {
             if (!game.storeGameId) throw new Error('Missing game identifier');
             await addCartItem(game.storeGameId).unwrap();
             return true;
         } catch (error) {
-            const conflict = typeof error === 'object' && error !== null && 'status' in error && error.status === 409;
-            setCartError(conflict
-                ? (language === 'uk' ? 'Гра вже у бібліотеці або має іншу валюту.' : 'The game is already owned or uses a different currency.')
-                : (language === 'uk' ? 'Не вдалося додати гру до кошика.' : 'Could not add the game to the cart.'));
+            const data = typeof error === 'object' && error !== null && 'data' in error ? error.data : undefined;
+            const code = typeof data === 'object' && data !== null && 'code' in data ? data.code : undefined;
+            if (code === 'already_owned') {
+                setCartError(t('cart.alreadyOwned'));
+                void refetchStoreLibrary();
+            } else if (code === 'currency_conflict') {
+                setCartError(t('cart.currencyConflict'));
+            } else {
+                setCartError(t('cart.addFailed'));
+            }
             return false;
         }
     };
@@ -598,7 +612,7 @@ export const StorePage = () => {
                                     <SaleCard
                                         game={game}
                                         onToggleFavorite={isAdmin ? undefined : toggleFavorite}
-                                        onAddToCart={() => void handleAddToCart(game)}
+                                        onAddToCart={libraryLoading ? undefined : () => void handleAddToCart(game)}
                                         isDarkMode={isDarkMode}
                                         onClick={() => handleGameClick(game)}
                                         currencySymbol={selectedCurrency.symbol}
@@ -635,7 +649,7 @@ export const StorePage = () => {
                                 <GameCard
                                     game={game}
                                     onToggleFavorite={isAdmin ? undefined : toggleFavorite}
-                                    onAddToCart={() => void handleAddToCart(game)}
+                                    onAddToCart={libraryLoading ? undefined : () => void handleAddToCart(game)}
                                     isDarkMode={isDarkMode}
                                     onClick={() => handleGameClick(game)}
                                     currencySymbol={selectedCurrency.symbol}
@@ -702,7 +716,7 @@ export const StorePage = () => {
                     onClose={() => setIsDetailsModalOpen(false)}
                     game={games.find(game => game.id === selectedGame.id) || selectedGame}
                     onToggleFavorite={toggleFavorite}
-                    onAddToCart={handleAddToCart}
+                    onAddToCart={libraryLoading ? undefined : handleAddToCart}
                     cartError={cartError}
                     isDarkMode={isDarkMode}
                     isAdmin={isAdmin}

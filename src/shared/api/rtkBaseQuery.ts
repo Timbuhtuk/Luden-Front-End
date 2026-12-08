@@ -12,12 +12,12 @@ interface CustomFetchArgs extends FetchArgs {
 
 interface ApiError {
     status: number;
-    data: { success: false; status: number; message: string; errors: string[] };
+    data: { success: false; status: number; message: string; errors: string[]; code?: string };
 }
 
-function getError(status: number, message: string, errors: string[] = []): { error: ApiError }
+function getError(status: number, message: string, errors: string[] = [], code?: string): { error: ApiError }
 {
-    return { error: { status, data: { success: false, status, message, errors: errors.length ? errors : [message] } } };
+    return { error: { status, data: { success: false, status, message, errors: errors.length ? errors : [message], ...(code ? { code } : {}) } } };
 }
 
 function getMessages(value: unknown): string[]
@@ -99,12 +99,13 @@ export const rtkBaseQuery: BaseQueryFn<CustomFetchArgs, unknown, ApiError> = asy
             if (!response.ok || record?.success === false) {
                 const errors = getMessages(record?.errors ?? record?.details);
                 const nestedError = record?.error && typeof record.error === 'object'
-                    ? record.error as { message?: unknown } : null;
+                    ? record.error as { message?: unknown; code?: unknown } : null;
                 const message = typeof record?.message === 'string' ? record.message
                     : typeof nestedError?.message === 'string' ? nestedError.message
                     : typeof record?.title === 'string' ? record.title
                     : errors[0] || (typeof raw === 'string' && !/^\s*</.test(raw) ? raw : response.statusText) || `HTTP ${status}`;
-                return getError(status, message, errors);
+                const code = typeof nestedError?.code === 'string' ? nestedError.code : undefined;
+                return getError(status, message, errors, code);
             }
 
             const data = record && 'success' in record && 'data' in record ? record.data : raw;

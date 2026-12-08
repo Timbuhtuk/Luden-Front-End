@@ -133,6 +133,10 @@ export const uk = {
   // Cart
     cart: {
         shoppingCart: 'Кошик',
+        inLibrary: 'У бібліотеці',
+        alreadyOwned: 'Ця гра вже є у вашій бібліотеці.',
+        currencyConflict: 'У кошику вже є ігри в іншій валюті.',
+        addFailed: 'Не вдалося додати гру до кошика.',
         continueShopping: 'Продовжити покупки',
         forMyAccount: 'Для мого акаунту',
         forGift: 'У подарунок',

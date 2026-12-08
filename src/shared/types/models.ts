@@ -2,6 +2,7 @@
 
 export interface Game {
   storeGameId?: string;
+  isOwned?: boolean;
   genres?: string[];
   currency?: string;
   currencyDigits?: number;

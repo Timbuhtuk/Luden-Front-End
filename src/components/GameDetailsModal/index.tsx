@@ -107,10 +107,11 @@ export const GameDetailsModal = ({
                             )}
                         </div>
 
-                        {addedToCart && <p role="status">{language === 'uk' ? 'Додано до кошика' : 'Added to cart'}</p>}
+                        {addedToCart && !game.isOwned && <p role="status">{language === 'uk' ? 'Додано до кошика' : 'Added to cart'}</p>}
                         {cartError && <p role="alert">{cartError}</p>}
                         <div className={styles.actions}>
-                            {onAddToCart && (
+                            {game.isOwned && <span>{t('cart.inLibrary')}</span>}
+                            {onAddToCart && !game.isOwned && (
                                 <button
                                     className={styles.cartBtn}
                                     onClick={async () => setAddedToCart(await onAddToCart(game))}
